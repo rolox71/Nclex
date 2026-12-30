@@ -278,6 +278,9 @@
   .gate-error[hidden] { display: none; }
   .gate-link { background: none; border: 0; color: var(--blue); font-size: .92rem; font-weight: 600; cursor: pointer; margin-top: 14px; padding: 4px; }
   .gate-price { font-size: 1.15rem; font-weight: 800; margin: 0 0 10px; }
+  .gate-divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 16px; color: var(--muted); font-size: .85rem; }
+  .gate-divider::before, .gate-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+  .gate-key { text-align: center; letter-spacing: .08em; text-transform: uppercase; }
   #accountBar { position: fixed; right: 12px; bottom: 12px; z-index: 60; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); padding: 6px 6px 6px 14px; display: flex; gap: 10px; align-items: center; font-size: .83rem; color: var(--muted); max-width: calc(100vw - 24px); }
   #accountBar[hidden] { display: none; }
   #accountBar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -315,7 +318,15 @@
     <div class="gate-panel" id="gateLocked" hidden>
       <p class="gate-price">Your subscription is not active</p>
       <p class="gate-msg" id="gateLockedMsg">Access to the NCLEX-RN Mastery Flashcards is <b>$19.99/month</b>. To activate or renew your access, please contact PrepVault and we will switch it on for your account. If you have just paid, give it a few minutes and tap “Check again”.</p>
-      <button type="button" class="gate-btn" id="recheckBtn">Check again</button>
+      <div class="gate-divider"><span>or</span></div>
+      <form id="gateKeyForm">
+        <p class="gate-msg" style="margin-bottom:10px">Bought the NCLEX-RN deck on <b>Gumroad</b>? Enter the license key from your Gumroad receipt to unlock a year of app access. One key unlocks one student account.</p>
+        <label class="gate-label" for="gateKeyInput">Gumroad license key</label>
+        <input class="gate-input gate-key" id="gateKeyInput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="PV-XXXX-XXXX-XXXX" />
+        <button type="submit" class="gate-btn" id="redeemKeyBtn">Unlock with my Gumroad key</button>
+        <p class="gate-error" id="gateKeyError" hidden></p>
+      </form>
+      <button type="button" class="gate-btn" id="recheckBtn" style="margin-top:14px">Check again</button>
       <p class="gate-error" id="gateError3" hidden></p>
       <button type="button" class="gate-btn secondary" id="signOutBtnLocked">Sign out</button>
     </div>
@@ -1032,6 +1043,64 @@ The provider prescribes a bolus of intravenous isotonic fluid and type and cross
       if (/invalid.*email|email.*invalid/i.test(m)) { return "That email address looks invalid."; }
       return m ? "(" + m + ")" : "";
     }
+
+    // ---- Gumroad license-key unlock ----
+    // Same PV-XXXX-XXXX-XXXX scheme as the Gumroad deck copy: the checksum is
+    // checked here for instant feedback; the binding itself is done on the
+    // server by the redeem_license_key RPC (one key = one student account).
+    var PV_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    var PV_SALT = "PV-NCLEX-2026";
+    var KEY_NOT_ON_MSG = "Key sign-in is not switched on yet. Your key is safe — please contact PrepVault and we will unlock your account by hand.";
+    function pvChecksum(payload){
+      var h = 5381, s = PV_SALT + payload, i;
+      for (i = 0; i < s.length; i++){ h = (h * 33 + s.charCodeAt(i)) % 2147483647; }
+      return PV_ALPHABET.charAt(h % 31) + PV_ALPHABET.charAt(Math.floor(h / 31) % 31);
+    }
+    function pvNormalizeKey(raw){
+      if (!raw) return "";
+      var k = String(raw).toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (k.length !== 14 || k.slice(0, 2) !== "PV") return "";
+      var body = k.slice(2), i;
+      for (i = 0; i < body.length; i++){ if (PV_ALPHABET.indexOf(body.charAt(i)) < 0) return ""; }
+      if (pvChecksum(body.slice(0, 10)) !== body.slice(10, 12)) return "";
+      return "PV-" + body.slice(0, 4) + "-" + body.slice(4, 8) + "-" + body.slice(8, 12);
+    }
+
+    $("gateKeyForm").addEventListener("submit", function(ev){
+      ev.preventDefault();
+      var errEl = $("gateKeyError");
+      showError(errEl, "");
+      var key = pvNormalizeKey($("gateKeyInput").value);
+      if (!key) {
+        showError(errEl, "That key does not look right. Check the license key in your Gumroad receipt and type it exactly as shown.");
+        return;
+      }
+      if (!currentUser) {
+        showError(errEl, "Please sign in first, then enter your key.");
+        return;
+      }
+      var btn = $("redeemKeyBtn");
+      btn.disabled = true;
+      btn.textContent = "Checking your key…";
+      function done(){ btn.disabled = false; btn.textContent = "Unlock with my Gumroad key"; }
+      sb.rpc("redeem_license_key", { p_key: key }).then(function(res){
+        done();
+        if (res.error) { showError(errEl, KEY_NOT_ON_MSG); return; }
+        var r = res.data;
+        if (r === "ok") {
+          checkAccess(currentUser);
+        } else if (r === "bound_other") {
+          showError(errEl, "That key is already being used by another student account. Each key unlocks one account only. If you bought this key and believe this is a mistake, please contact PrepVault for help.");
+        } else if (r === "invalid") {
+          showError(errEl, "That key was not found. Check the license key in your Gumroad receipt and try again.");
+        } else {
+          showError(errEl, KEY_NOT_ON_MSG);
+        }
+      }, function(){
+        done();
+        showError(errEl, KEY_NOT_ON_MSG);
+      });
+    });
 
     // Initial session check.
     showPanel("gateLoading");
