@@ -1,0 +1,5 @@
+# Never commit seller-local files
+*.local.md
+*.local.json
+.supabase-local.json
+keys.local.md
